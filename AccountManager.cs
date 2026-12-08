@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace WhatsLite
@@ -37,6 +38,7 @@ namespace WhatsLite
         public static AccountManager Load()
         {
             AccountManager mgr = new AccountManager();
+            bool needsRepairSave = false;
             try
             {
                 string path = ConfigPath;
@@ -45,17 +47,26 @@ namespace WhatsLite
                     string json = File.ReadAllText(path);
 
                     // Parse activeAccountId
-                    Match mActive = Regex.Match(json, "\"activeAccountId\"\\s*:\\s*\"([^\"]+)\"");
-                    if (mActive.Success) mgr.ActiveAccountId = mActive.Groups[1].Value;
+                    Match mActive = Regex.Match(json, "\"activeAccountId\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                    if (mActive.Success) mgr.ActiveAccountId = UnescapeJson(mActive.Groups[1].Value);
 
                     // Parse accounts array
-                    MatchCollection mAccs = Regex.Matches(json, "\\{\\s*\"id\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"name\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"folder\"\\s*:\\s*\"([^\"]+)\"(?:\\s*,\\s*\"isLoggedIn\"\\s*:\\s*(true|false))?\\s*\\}");
+                    MatchCollection mAccs = Regex.Matches(json, "\\{\\s*\"id\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*,\\s*\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*,\\s*\"folder\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"(?:\\s*,\\s*\"isLoggedIn\"\\s*:\\s*(true|false))?\\s*\\}");
                     foreach (Match m in mAccs)
                     {
-                        string name = m.Groups[2].Value;
+                        string id = UnescapeJson(m.Groups[1].Value);
+                        string name = UnescapeJson(m.Groups[2].Value);
                         if (name.Contains("wordmark") || name.Contains("ic-more-vert") || name.Length > 35)
                         {
                             name = "No Account Logged In";
+                        }
+
+                        string rawFolder = m.Groups[3].Value;
+                        string folder = NormalizeFolder(UnescapeJson(rawFolder), id);
+                        if (rawFolder != EscapeJson(folder))
+                        {
+                            // Automatically repair legacy multi-backslash folder paths on disk
+                            needsRepairSave = true;
                         }
 
                         bool isLog = false;
@@ -69,9 +80,9 @@ namespace WhatsLite
                         }
 
                         mgr.Accounts.Add(new AccountInfo {
-                            Id = m.Groups[1].Value,
+                            Id = id,
                             Name = name,
-                            Folder = m.Groups[3].Value,
+                            Folder = folder,
                             IsLoggedIn = isLog
                         });
                     }
@@ -89,6 +100,10 @@ namespace WhatsLite
                     IsLoggedIn = false
                 });
                 mgr.ActiveAccountId = "default";
+                mgr.Save();
+            }
+            else if (needsRepairSave)
+            {
                 mgr.Save();
             }
 
@@ -228,7 +243,52 @@ namespace WhatsLite
         private static string EscapeJson(string s)
         {
             if (s == null) return "";
-            return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            return s.Replace("\\", "\\\\")
+                    .Replace("\"", "\\\"")
+                    .Replace("\r", "\\r")
+                    .Replace("\n", "\\n")
+                    .Replace("\t", "\\t");
+        }
+
+        private static string UnescapeJson(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.IndexOf('\\') < 0) return s ?? "";
+            StringBuilder sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '\\' && i + 1 < s.Length)
+                {
+                    char next = s[++i];
+                    switch (next)
+                    {
+                        case '\\': sb.Append('\\'); break;
+                        case '"': sb.Append('"'); break;
+                        case '/': sb.Append('/'); break;
+                        case 'n': sb.Append('\n'); break;
+                        case 'r': sb.Append('\r'); break;
+                        case 't': sb.Append('\t'); break;
+                        case 'b': sb.Append('\b'); break;
+                        case 'f': sb.Append('\f'); break;
+                        default: sb.Append(next); break;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string NormalizeFolder(string folder, string id)
+        {
+            string cleaned = string.IsNullOrEmpty(folder) ? "" : Regex.Replace(folder, @"[\\/]+", "\\").Trim('\\');
+            if (string.IsNullOrEmpty(cleaned) || cleaned.Equals("Profiles", StringComparison.OrdinalIgnoreCase))
+            {
+                return (id == "default") ? "UserData" : Path.Combine("Profiles", string.IsNullOrEmpty(id) ? ("acc_" + DateTime.UtcNow.Ticks) : id);
+            }
+            return cleaned;
         }
     }
 }
