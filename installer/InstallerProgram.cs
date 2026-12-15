@@ -10,12 +10,12 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WhatsLite Setup")]
-[assembly: AssemblyDescription("WhatsLite 1.3 Installer")]
+[assembly: AssemblyDescription("WhatsLite 1.4 Installer")]
 [assembly: AssemblyProduct("WhatsLite")]
 [assembly: AssemblyCompany("WhatsLite")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyInformationalVersion("1.3")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyInformationalVersion("1.4")]
 
 namespace WhatsLite.Installer
 {
@@ -25,6 +25,7 @@ namespace WhatsLite.Installer
         static void Main(string[] args)
         {
             bool isSilent = false;
+            bool launchAfterSilent = false;
             foreach (string arg in args)
             {
                 if (arg.Equals("/S", StringComparison.OrdinalIgnoreCase) ||
@@ -32,15 +33,35 @@ namespace WhatsLite.Installer
                     arg.Equals("/silent", StringComparison.OrdinalIgnoreCase))
                 {
                     isSilent = true;
-                    break;
+                }
+                else if (arg.Equals("/launch", StringComparison.OrdinalIgnoreCase) ||
+                         arg.Equals("--launch", StringComparison.OrdinalIgnoreCase))
+                {
+                    launchAfterSilent = true;
                 }
             }
 
             if (isSilent)
             {
-                // Perform silent installation to default path
+                // Perform silent installation to existing InstallLocation or default path
                 string defaultDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "WhatsLite");
-                InstallerEngine.Install(defaultDir, true, true, false, null, null);
+                try
+                {
+                    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\WhatsLite", false))
+                    {
+                        if (key != null)
+                        {
+                            string existingDir = key.GetValue("InstallLocation") as string;
+                            if (!string.IsNullOrEmpty(existingDir))
+                            {
+                                defaultDir = existingDir;
+                            }
+                        }
+                    }
+                }
+                catch {}
+
+                InstallerEngine.Install(defaultDir, true, true, launchAfterSilent, null, null);
                 return;
             }
 
@@ -145,9 +166,10 @@ namespace WhatsLite.Installer
                     CreateShortcut(startMenuLnk, exePath, targetDir, icoPath, "WhatsLite Desktop Client");
                 }
 
-                // 5. Register in Windows Add/Remove Programs (Settings > Apps)
+                // 5. Register in Windows Add/Remove Programs (Settings > Apps) & whatsapp:// protocol
                 if (onProgress != null) onProgress(90, "Registering application...");
                 RegisterUninstall(targetDir, exePath, icoPath, uninstallExe);
+                RegisterProtocolHandler(exePath, icoPath);
 
                 if (onProgress != null) onProgress(100, "Installation complete!");
 
@@ -199,7 +221,7 @@ namespace WhatsLite.Installer
                     if (key != null)
                     {
                         key.SetValue("DisplayName", "WhatsLite");
-                        key.SetValue("DisplayVersion", "1.3");
+                        key.SetValue("DisplayVersion", "1.4");
                         key.SetValue("Publisher", "Mr. Dipendu Das");
                         key.SetValue("DisplayIcon", icoPath);
                         key.SetValue("UninstallString", "\"" + uninstallExe + "\"");
@@ -208,6 +230,30 @@ namespace WhatsLite.Installer
                         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                     }
+                }
+            }
+            catch {}
+        }
+
+        private static void RegisterProtocolHandler(string exePath, string icoPath)
+        {
+            try
+            {
+                using (RegistryKey root = Registry.CurrentUser.CreateSubKey(@"Software\Classes\whatsapp"))
+                {
+                    if (root != null)
+                    {
+                        root.SetValue("", "URL:WhatsApp Protocol");
+                        root.SetValue("URL Protocol", "");
+                    }
+                }
+                using (RegistryKey defIcon = Registry.CurrentUser.CreateSubKey(@"Software\Classes\whatsapp\DefaultIcon"))
+                {
+                    if (defIcon != null) defIcon.SetValue("", "\"" + icoPath + "\",0");
+                }
+                using (RegistryKey cmd = Registry.CurrentUser.CreateSubKey(@"Software\Classes\whatsapp\shell\open\command"))
+                {
+                    if (cmd != null) cmd.SetValue("", "\"" + exePath + "\" \"%1\"");
                 }
             }
             catch {}
@@ -246,7 +292,7 @@ namespace WhatsLite.Installer
         {
             this.SuspendLayout();
 
-            this.Text = "WhatsLite 1.3 Setup";
+            this.Text = "WhatsLite 1.4 Setup";
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
@@ -277,7 +323,7 @@ namespace WhatsLite.Installer
             _headerPanel.BackColor = Color.FromArgb(18, 140, 126); // WhatsApp Teal
 
             _lblHeaderTitle = new Label();
-            _lblHeaderTitle.Text = "WhatsLite 1.3 Setup Wizard";
+            _lblHeaderTitle.Text = "WhatsLite 1.4 Setup Wizard";
             _lblHeaderTitle.Font = new Font("Segoe UI", 13.5f, FontStyle.Bold);
             _lblHeaderTitle.ForeColor = Color.White;
             _lblHeaderTitle.Location = new Point(24, 18);

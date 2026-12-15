@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -8,9 +9,9 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Lightweight WhatsApp Desktop Client")]
 [assembly: AssemblyProduct("WhatsLite")]
 [assembly: AssemblyCompany("WhatsLite")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyInformationalVersion("1.3")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyInformationalVersion("1.4")]
 
 namespace WhatsLite
 {
@@ -28,14 +29,50 @@ namespace WhatsLite
         private const int ASFW_ANY = -1;
         private static readonly IntPtr HWND_BROADCAST = (IntPtr)0xffff;
 
+        public static string PendingUriFilePath
+        {
+            get
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WhatsLite");
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                return Path.Combine(dir, "pending_uri.txt");
+            }
+        }
+
+        private static string ExtractWhatsAppProtocolArg(string[] args)
+        {
+            if (args == null) return null;
+            foreach (string arg in args)
+            {
+                if (!string.IsNullOrEmpty(arg) &&
+                    arg.StartsWith("whatsapp://", StringComparison.OrdinalIgnoreCase))
+                {
+                    return arg.Trim();
+                }
+            }
+            return null;
+        }
+
         [STAThread]
         static void Main(string[] args)
         {
+            string protocolUrl = ExtractWhatsAppProtocolArg(args);
+
             bool isNewInstance;
             using (Mutex mutex = new Mutex(true, MutexId, out isNewInstance))
             {
                 if (!isNewInstance)
                 {
+                    // Pass any whatsapp:// protocol link to the running instance before waking it up
+                    if (!string.IsNullOrEmpty(protocolUrl))
+                    {
+                        try
+                        {
+                            File.WriteAllText(PendingUriFilePath, protocolUrl);
+                        }
+                        catch {}
+                    }
+
                     // An instance is already running!
                     try
                     {
@@ -61,14 +98,17 @@ namespace WhatsLite
                 }
 
                 bool startHidden = false;
-                foreach (string arg in args)
+                if (string.IsNullOrEmpty(protocolUrl))
                 {
-                    if (arg.Equals("--tray", StringComparison.OrdinalIgnoreCase) ||
-                        arg.Equals("--minimized", StringComparison.OrdinalIgnoreCase) ||
-                        arg.Equals("/tray", StringComparison.OrdinalIgnoreCase))
+                    foreach (string arg in args)
                     {
-                        startHidden = true;
-                        break;
+                        if (arg.Equals("--tray", StringComparison.OrdinalIgnoreCase) ||
+                            arg.Equals("--minimized", StringComparison.OrdinalIgnoreCase) ||
+                            arg.Equals("/tray", StringComparison.OrdinalIgnoreCase))
+                        {
+                            startHidden = true;
+                            break;
+                        }
                     }
                 }
 
@@ -86,6 +126,7 @@ namespace WhatsLite
                             {
                                 MainForm.Instance.BeginInvoke(new Action(delegate {
                                     MainForm.Instance.ShowFromTray();
+                                    MainForm.Instance.ConsumePendingProtocolUri();
                                 }));
                             }
                         }
@@ -95,7 +136,7 @@ namespace WhatsLite
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm(startHidden));
+                Application.Run(new MainForm(startHidden, protocolUrl));
             }
         }
     }

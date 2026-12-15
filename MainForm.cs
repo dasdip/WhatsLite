@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -54,6 +55,8 @@ namespace WhatsLite
         // UI & Account Controls
         private MenuStrip _mainMenu;
         private ToolStripMenuItem _menuAccounts;
+        private ToolStripMenuItem _menuNewChat;
+        private ToolStripMenuItem _headerBlurBtn;
         private ToolStripMenuItem _headerMuteBtn;
         private Panel _webContainer;
         private Dictionary<string, WebView2> _accountWebViews;
@@ -63,10 +66,13 @@ namespace WhatsLite
         private ContextMenuStrip _trayMenu;
         private ToolStripMenuItem _trayMenuOpen;
         private ToolStripMenuItem _trayMenuAccounts;
+        private ToolStripMenuItem _trayMenuNewChat;
         private ToolStripMenuItem _trayMenuReload;
         private ToolStripMenuItem _trayMenuMuteSound;
+        private ToolStripMenuItem _trayMenuPrivacyBlur;
         private ToolStripMenuItem _trayMenuStartWithWindows;
         private ToolStripMenuItem _trayMenuLowMemory;
+        private ToolStripMenuItem _trayMenuProtocolHandler;
         private ToolStripMenuItem _trayMenuQuit;
 
         private Icon _baseIcon;
@@ -77,11 +83,17 @@ namespace WhatsLite
         private bool _isQuitting = false;
         private bool _startHidden = false;
         private bool _hasShown = false;
+        private string _pendingProtocolUrl = null;
+        private bool _isCheckingUpdates = false;
 
-        public MainForm(bool startHidden)
+        public MainForm(bool startHidden, string initialProtocolUrl = null)
         {
             Instance = this;
             _startHidden = startHidden;
+            if (!string.IsNullOrEmpty(initialProtocolUrl))
+            {
+                _pendingProtocolUrl = TranslateWhatsAppUri(initialProtocolUrl);
+            }
             _settings = WindowSettings.Load();
             _accountManager = AccountManager.Load();
             _accountWebViews = new Dictionary<string, WebView2>();
@@ -131,6 +143,12 @@ namespace WhatsLite
             _menuAccounts.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
             _mainMenu.Items.Add(_menuAccounts);
 
+            _menuNewChat = new ToolStripMenuItem("💬  New Chat");
+            _menuNewChat.Font = new Font("Segoe UI", 9.0f, FontStyle.Regular);
+            _menuNewChat.ToolTipText = "Message an unsaved phone number (Ctrl+N)";
+            _menuNewChat.Click += delegate { OpenUnsavedChatDialog(); };
+            _mainMenu.Items.Add(_menuNewChat);
+
             // Right-aligned Mute/Unmute Header Button (left side of minimize button)
             _headerMuteBtn = new ToolStripMenuItem();
             _headerMuteBtn.Alignment = ToolStripItemAlignment.Right;
@@ -142,6 +160,14 @@ namespace WhatsLite
                 UpdateMuteButtonsUI();
             };
             _mainMenu.Items.Add(_headerMuteBtn);
+
+            // Right-aligned Privacy Blur Toggle Button (just left of Mute button)
+            _headerBlurBtn = new ToolStripMenuItem();
+            _headerBlurBtn.Alignment = ToolStripItemAlignment.Right;
+            _headerBlurBtn.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
+            _headerBlurBtn.Click += delegate { TogglePrivacyBlur(); };
+            _mainMenu.Items.Add(_headerBlurBtn);
+
             this.MainMenuStrip = _mainMenu;
             this.Controls.Add(_mainMenu);
 
@@ -163,6 +189,9 @@ namespace WhatsLite
 
             _trayMenuAccounts = new ToolStripMenuItem("Switch Account");
 
+            _trayMenuNewChat = new ToolStripMenuItem("💬  Message Unsaved Number...");
+            _trayMenuNewChat.Click += delegate { ShowFromTray(); OpenUnsavedChatDialog(); };
+
             _trayMenuReload = new ToolStripMenuItem("Reload");
             _trayMenuReload.Click += delegate {
                 WebView2 activeWv = GetActiveWebView();
@@ -182,6 +211,16 @@ namespace WhatsLite
                 UpdateMuteButtonsUI();
             };
 
+            _trayMenuPrivacyBlur = new ToolStripMenuItem("Privacy Blur Mode (Ctrl+Shift+B)");
+            _trayMenuPrivacyBlur.CheckOnClick = true;
+            _trayMenuPrivacyBlur.Checked = _settings.PrivacyBlur;
+            _trayMenuPrivacyBlur.Click += delegate {
+                _settings.PrivacyBlur = _trayMenuPrivacyBlur.Checked;
+                _settings.Save();
+                ApplyPrivacyBlur();
+                UpdatePrivacyBlurButtonsUI();
+            };
+
             _trayMenuStartWithWindows = new ToolStripMenuItem("Start with Windows");
             _trayMenuStartWithWindows.CheckOnClick = true;
             _trayMenuStartWithWindows.Checked = IsStartWithWindowsEnabled();
@@ -197,25 +236,26 @@ namespace WhatsLite
                 _settings.Save();
             };
 
-            _trayMenuQuit = new ToolStripMenuItem("Quit WhatsLite");
-            _trayMenuQuit.Click += delegate {
-                _isQuitting = true;
-                if (_notifyIcon != null)
-                {
-                    _notifyIcon.Visible = false;
-                    _notifyIcon.Dispose();
-                }
-                this.Close();
-                Application.Exit();
+            _trayMenuProtocolHandler = new ToolStripMenuItem("Handle whatsapp:// Links");
+            _trayMenuProtocolHandler.CheckOnClick = true;
+            _trayMenuProtocolHandler.Checked = IsProtocolHandlerRegistered();
+            _trayMenuProtocolHandler.Click += delegate {
+                ToggleProtocolHandler(_trayMenuProtocolHandler.Checked);
             };
+
+            _trayMenuQuit = new ToolStripMenuItem("Quit WhatsLite");
+            _trayMenuQuit.Click += delegate { ExitApplication(); };
 
             _trayMenu.Items.Add(_trayMenuOpen);
             _trayMenu.Items.Add(_trayMenuAccounts);
+            _trayMenu.Items.Add(_trayMenuNewChat);
             _trayMenu.Items.Add(_trayMenuReload);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add(_trayMenuMuteSound);
+            _trayMenu.Items.Add(_trayMenuPrivacyBlur);
             _trayMenu.Items.Add(_trayMenuStartWithWindows);
             _trayMenu.Items.Add(_trayMenuLowMemory);
+            _trayMenu.Items.Add(_trayMenuProtocolHandler);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add(_trayMenuQuit);
 
@@ -266,8 +306,9 @@ namespace WhatsLite
             RefreshAccountsMenu();
             InitializeActiveAccount();
 
-            // Synchronize mute/unmute buttons across header and tray menu
+            // Synchronize mute/unmute & privacy blur buttons across header and tray menu
             UpdateMuteButtonsUI();
+            UpdatePrivacyBlurButtonsUI();
         }
 
         private void InitializeActiveAccount()
@@ -335,7 +376,17 @@ namespace WhatsLite
                 }
                 else
                 {
-                    wv.CoreWebView2.Navigate(WhatsAppUrl);
+                    string initialTarget = WhatsAppUrl;
+                    if (acc.Id == _accountManager.ActiveAccountId && !string.IsNullOrEmpty(_pendingProtocolUrl))
+                    {
+                        initialTarget = _pendingProtocolUrl;
+                        _pendingProtocolUrl = null;
+                    }
+                    wv.CoreWebView2.Navigate(initialTarget);
+                    if (acc.Id == _accountManager.ActiveAccountId)
+                    {
+                        ConsumePendingProtocolUri();
+                    }
                 }
             }
             catch (Exception ex)
@@ -404,6 +455,36 @@ namespace WhatsLite
                             ShowFromTray();
                         }
                     }
+                    else if (raw.Contains("toggle_blur"))
+                    {
+                        this.BeginInvoke(new Action(delegate {
+                            TogglePrivacyBlur();
+                        }));
+                    }
+                    else if (raw.Contains("open_new_chat"))
+                    {
+                        this.BeginInvoke(new Action(delegate {
+                            OpenUnsavedChatDialog();
+                        }));
+                    }
+                    else if (raw.Contains("unsaved_chat_fallback"))
+                    {
+                        Match mUrl = Regex.Match(raw, "\"url\"\\s*:\\s*\"([^\"]+)\"");
+                        if (mUrl.Success)
+                        {
+                            string fbUrl = mUrl.Groups[1].Value;
+                            this.BeginInvoke(new Action(delegate {
+                                if (System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
+                                {
+                                    core.Navigate(fbUrl);
+                                }
+                                else
+                                {
+                                    core.NavigateToString(GetOfflineHtml());
+                                }
+                            }));
+                        }
+                    }
                     else if (raw.Contains("reload_request"))
                     {
                         if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
@@ -466,10 +547,49 @@ namespace WhatsLite
                 catch {}
             };
 
-            // Injected script: Suppress notifications for inactive accounts & handle notification clicks & detect login state
+            // Injected script: Suppress notifications for inactive accounts, Privacy Blur CSS, keyboard shortcuts & login detector
+            string blurCssJs = GetPrivacyBlurCss().Replace("\\", "\\\\").Replace("'", "\\'").Replace("\r", "").Replace("\n", " ");
             string initScript = @"
                 (function() {
                     window.__whatslite_is_active = " + (isActive ? "true" : "false") + @";
+
+                    // Privacy Blur CSS injector
+                    function ensureBlurStyle() {
+                        try {
+                            if (!document.getElementById('whatslite-privacy-style')) {
+                                var st = document.createElement('style');
+                                st.id = 'whatslite-privacy-style';
+                                st.textContent = '" + blurCssJs + @"';
+                                (document.head || document.documentElement).appendChild(st);
+                            }
+                            if (" + (_settings.PrivacyBlur ? "true" : "false") + @") {
+                                document.documentElement.classList.add('whatslite-blur');
+                            }
+                        } catch(e) {}
+                    }
+                    if (document.documentElement) {
+                        ensureBlurStyle();
+                    } else {
+                        document.addEventListener('DOMContentLoaded', ensureBlurStyle);
+                    }
+
+                    // Global in-page shortcuts: Ctrl+Shift+B (Privacy Blur), Ctrl+N (New Chat)
+                    document.addEventListener('keydown', function(e) {
+                        try {
+                            if (e.ctrlKey && e.shiftKey && (e.key === 'B' || e.key === 'b')) {
+                                e.preventDefault();
+                                if (window.chrome && window.chrome.webview) {
+                                    window.chrome.webview.postMessage(JSON.stringify({ type: 'toggle_blur' }));
+                                }
+                            } else if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'N' || e.key === 'n')) {
+                                e.preventDefault();
+                                if (window.chrome && window.chrome.webview) {
+                                    window.chrome.webview.postMessage(JSON.stringify({ type: 'open_new_chat' }));
+                                }
+                            }
+                        } catch(err) {}
+                    }, true);
+
                     if (window.Notification) {
                         var OrigNotif = window.Notification;
                         window.Notification = function(title, options) {
@@ -675,7 +795,7 @@ namespace WhatsLite
                 _trayMenuAccounts.DropDownItems.Add(trayItemDeleteGroup);
             }
 
-            // 5. ℹ️ About App section (positioned below all user names and Delete Account button)
+            // 5. About App section (positioned below all user names and Delete Account button)
             _menuAccounts.DropDownItems.Add(new ToolStripSeparator());
             _trayMenuAccounts.DropDownItems.Add(new ToolStripSeparator());
 
@@ -690,7 +810,7 @@ namespace WhatsLite
 
         private void ShowAboutDialog()
         {
-            using (AboutForm dlg = new AboutForm(_baseBitmap))
+            using (AboutForm dlg = new AboutForm(_baseBitmap, _settings, delegate { ExitApplication(); }))
             {
                 dlg.ShowDialog(this);
             }
@@ -1167,12 +1287,30 @@ namespace WhatsLite
             e.Handled = true;
             if (!string.IsNullOrEmpty(e.Uri))
             {
+                string internalUrl = TryConvertToInternalWhatsAppUrl(e.Uri);
+                if (!string.IsNullOrEmpty(internalUrl))
+                {
+                    NavigateActiveToUrl(internalUrl);
+                    return;
+                }
                 OpenExternalLink(e.Uri);
             }
         }
 
         private void WebView_NavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
+            if (!string.IsNullOrEmpty(e.Uri) && e.Uri.StartsWith("whatsapp://", StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true;
+                string translated = TranslateWhatsAppUri(e.Uri);
+                CoreWebView2 core = sender as CoreWebView2;
+                if (core != null && !string.IsNullOrEmpty(translated))
+                {
+                    core.Navigate(translated);
+                }
+                return;
+            }
+
             if (!string.IsNullOrEmpty(e.Uri) && (e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
             {
                 if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
@@ -1189,6 +1327,15 @@ namespace WhatsLite
 
             if (e.IsUserInitiated && !string.IsNullOrEmpty(e.Uri))
             {
+                string internalUrl = TryConvertToInternalWhatsAppUrl(e.Uri);
+                if (!string.IsNullOrEmpty(internalUrl))
+                {
+                    e.Cancel = true;
+                    CoreWebView2 core = sender as CoreWebView2;
+                    if (core != null) core.Navigate(internalUrl);
+                    return;
+                }
+
                 Uri uri;
                 if (Uri.TryCreate(e.Uri, UriKind.Absolute, out uri))
                 {
@@ -1477,6 +1624,35 @@ namespace WhatsLite
                 HideToTray();
                 _startHidden = false;
             }
+
+            // Silent background update check via GitHub Releases (at most once every 6 hours)
+            try
+            {
+                DateTime lastCheck = new DateTime(_settings.LastUpdateCheckTicks, DateTimeKind.Utc);
+                if (_settings.LastUpdateCheckTicks == 0 || (DateTime.UtcNow - lastCheck).TotalHours >= 6)
+                {
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                        System.Threading.Thread.Sleep(4000);
+                        CheckForUpdatesAsync(false);
+                    });
+                }
+            }
+            catch {}
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.Shift | Keys.B))
+            {
+                TogglePrivacyBlur();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.N))
+            {
+                OpenUnsavedChatDialog();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -1497,6 +1673,7 @@ namespace WhatsLite
             if (m.Msg == WM_SHOW_WHATSLITE)
             {
                 ShowFromTray();
+                ConsumePendingProtocolUri();
                 return;
             }
             base.WndProc(ref m);
@@ -1526,6 +1703,7 @@ namespace WhatsLite
                         _mainMenu.BackColor = Color.FromArgb(240, 242, 245);
                         _mainMenu.ForeColor = Color.FromArgb(17, 27, 33);
                     }
+                    UpdatePrivacyBlurButtonsUI();
                     _mainMenu.Invalidate();
                 }
 
@@ -1653,6 +1831,760 @@ namespace WhatsLite
             {
                 MessageBox.Show("Could not update startup registry key:\n" + ex.Message, "WhatsLite", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        // ============================================================
+        // Privacy Blur Mode (CSS Injection)
+        // ============================================================
+        private static string GetPrivacyBlurCss()
+        {
+            return
+                "html.whatslite-blur #pane-side [role=\"listitem\"], " +
+                "html.whatslite-blur #pane-side [role=\"row\"], " +
+                "html.whatslite-blur #pane-side [data-testid=\"cell-frame-container\"] { " +
+                "filter: blur(6px) !important; transition: filter 0.15s ease !important; } " +
+                "html.whatslite-blur #pane-side [role=\"listitem\"]:hover, " +
+                "html.whatslite-blur #pane-side [role=\"row\"]:hover, " +
+                "html.whatslite-blur #pane-side [data-testid=\"cell-frame-container\"]:hover { " +
+                "filter: none !important; } " +
+                "html.whatslite-blur #main header img, " +
+                "html.whatslite-blur #main header span[title], " +
+                "html.whatslite-blur #main header span[dir=\"auto\"] { " +
+                "filter: blur(6px) !important; transition: filter 0.15s ease !important; } " +
+                "html.whatslite-blur #main header:hover img, " +
+                "html.whatslite-blur #main header:hover span[title], " +
+                "html.whatslite-blur #main header:hover span[dir=\"auto\"] { " +
+                "filter: none !important; } " +
+                "html.whatslite-blur #main [data-id], " +
+                "html.whatslite-blur [data-testid=\"media-viewer\"] img, " +
+                "html.whatslite-blur [data-testid=\"media-viewer\"] video { " +
+                "filter: blur(7px) !important; transition: filter 0.15s ease !important; } " +
+                "html.whatslite-blur #main [data-id]:hover, " +
+                "html.whatslite-blur [data-testid=\"media-viewer\"] img:hover, " +
+                "html.whatslite-blur [data-testid=\"media-viewer\"] video:hover { " +
+                "filter: none !important; }";
+        }
+
+        private void TogglePrivacyBlur()
+        {
+            _settings.PrivacyBlur = !_settings.PrivacyBlur;
+            _settings.Save();
+            ApplyPrivacyBlur();
+            UpdatePrivacyBlurButtonsUI();
+        }
+
+        private void ApplyPrivacyBlur()
+        {
+            try
+            {
+                bool enabled = _settings.PrivacyBlur;
+                string cssJs = GetPrivacyBlurCss().Replace("\\", "\\\\").Replace("'", "\\'");
+                string script = "(function(){" +
+                    "if(!document.getElementById('whatslite-privacy-style')){" +
+                    "var st=document.createElement('style');st.id='whatslite-privacy-style';st.textContent='" + cssJs + "';" +
+                    "(document.head||document.documentElement).appendChild(st);}" +
+                    "document.documentElement.classList." + (enabled ? "add" : "remove") + "('whatslite-blur');" +
+                    "})();";
+
+                if (_accountWebViews != null)
+                {
+                    foreach (var kvp in _accountWebViews)
+                    {
+                        if (kvp.Value != null && kvp.Value.CoreWebView2 != null)
+                        {
+                            kvp.Value.CoreWebView2.ExecuteScriptAsync(script);
+                        }
+                    }
+                }
+            }
+            catch {}
+        }
+
+        private void UpdatePrivacyBlurButtonsUI()
+        {
+            try
+            {
+                bool isBlurred = _settings.PrivacyBlur;
+                bool isDark = ThemeHelper.IsWindowsDarkTheme();
+
+                if (_trayMenuPrivacyBlur != null)
+                {
+                    _trayMenuPrivacyBlur.Checked = isBlurred;
+                }
+
+                if (_headerBlurBtn != null)
+                {
+                    if (isBlurred)
+                    {
+                        _headerBlurBtn.Text = "🔒  Blur On";
+                        _headerBlurBtn.ToolTipText = "Privacy blur is active (hover chats to reveal). Click or press Ctrl+Shift+B to disable.";
+                        _headerBlurBtn.Tag = Color.FromArgb(245, 166, 35); // Warm Amber highlight
+                    }
+                    else
+                    {
+                        _headerBlurBtn.Text = "👁  Blur Off";
+                        _headerBlurBtn.ToolTipText = "Enable Privacy Blur to hide chat names & messages (Ctrl+Shift+B).";
+                        _headerBlurBtn.Tag = isDark ? Color.FromArgb(134, 150, 160) : Color.FromArgb(84, 101, 111);
+                    }
+                }
+
+                if (_mainMenu != null) _mainMenu.Invalidate();
+                if (_trayMenu != null) _trayMenu.Invalidate();
+            }
+            catch {}
+        }
+
+        // ============================================================
+        // Message Unsaved Number & whatsapp:// Protocol Handler
+        // ============================================================
+        private void OpenUnsavedChatDialog()
+        {
+            try
+            {
+                using (UnsavedChatDialog dlg = new UnsavedChatDialog())
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.TargetUrl))
+                    {
+                        NavigateActiveToUrl(dlg.TargetUrl);
+                    }
+                }
+            }
+            catch {}
+        }
+
+        private string TryConvertToInternalWhatsAppUrl(string rawUrl)
+        {
+            if (string.IsNullOrEmpty(rawUrl)) return null;
+            if (rawUrl.StartsWith("whatsapp://", StringComparison.OrdinalIgnoreCase))
+            {
+                return TranslateWhatsAppUri(rawUrl);
+            }
+
+            Uri uri;
+            if (Uri.TryCreate(rawUrl, UriKind.Absolute, out uri))
+            {
+                string host = uri.Host.ToLowerInvariant();
+                if (host == "wa.me")
+                {
+                    string path = (uri.AbsolutePath ?? "").Trim('/');
+                    string digits = Regex.Replace(path, @"[^\d]", "");
+                    if (!string.IsNullOrEmpty(digits))
+                    {
+                        string q = (uri.Query ?? "").TrimStart('?');
+                        string target = "https://web.whatsapp.com/send?phone=" + Uri.EscapeDataString(digits);
+                        if (!string.IsNullOrEmpty(q)) target += "&" + q;
+                        return target;
+                    }
+                    else if (!string.IsNullOrEmpty(uri.Query))
+                    {
+                        return "https://web.whatsapp.com/send" + uri.Query;
+                    }
+                }
+                else if (host == "api.whatsapp.com" && uri.AbsolutePath.StartsWith("/send", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "https://web.whatsapp.com/send" + uri.Query;
+                }
+            }
+            return null;
+        }
+
+        private static string TranslateWhatsAppUri(string rawUri)
+        {
+            if (string.IsNullOrEmpty(rawUri)) return WhatsAppUrl;
+            try
+            {
+                if (!rawUri.StartsWith("whatsapp://", StringComparison.OrdinalIgnoreCase))
+                {
+                    return WhatsAppUrl;
+                }
+
+                string rest = rawUri.Substring("whatsapp://".Length).TrimStart('/');
+                int qIdx = rest.IndexOf('?');
+                string action = (qIdx >= 0 ? rest.Substring(0, qIdx) : rest).Trim('/').ToLowerInvariant();
+                string query = (qIdx >= 0) ? rest.Substring(qIdx) : "";
+
+                if (action == "chat" && !string.IsNullOrEmpty(query))
+                {
+                    return "https://web.whatsapp.com/accept" + query;
+                }
+                if (!string.IsNullOrEmpty(query))
+                {
+                    return "https://web.whatsapp.com/send" + query;
+                }
+            }
+            catch {}
+            return WhatsAppUrl;
+        }
+
+        private void NavigateActiveToUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            WebView2 activeWv = GetActiveWebView();
+            if (activeWv != null && activeWv.CoreWebView2 != null)
+            {
+                if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
+                {
+                    activeWv.CoreWebView2.NavigateToString(GetOfflineHtml());
+                    return;
+                }
+
+                string phoneDigits;
+                string messageText;
+                if (TryExtractPhoneAndText(url, out phoneDigits, out messageText))
+                {
+                    OpenPhoneInPlace(activeWv.CoreWebView2, phoneDigits, messageText, url);
+                }
+                else
+                {
+                    activeWv.CoreWebView2.Navigate(url);
+                }
+            }
+            else
+            {
+                _pendingProtocolUrl = url;
+            }
+        }
+
+        private static bool TryExtractPhoneAndText(string url, out string digits, out string messageText)
+        {
+            digits = null;
+            messageText = "";
+            try
+            {
+                Uri uri;
+                if (!Uri.TryCreate(url, UriKind.Absolute, out uri)) return false;
+                if (!uri.AbsolutePath.StartsWith("/send", StringComparison.OrdinalIgnoreCase)) return false;
+
+                string query = (uri.Query ?? "").TrimStart('?');
+                if (string.IsNullOrEmpty(query)) return false;
+
+                foreach (string pair in query.Split('&'))
+                {
+                    int eq = pair.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string key = Uri.UnescapeDataString(pair.Substring(0, eq)).ToLowerInvariant();
+                    string val = Uri.UnescapeDataString(pair.Substring(eq + 1).Replace("+", " "));
+                    if (key == "phone")
+                    {
+                        digits = Regex.Replace(val, @"[^\d]", "");
+                        if (digits.StartsWith("00")) digits = digits.TrimStart('0');
+                    }
+                    else if (key == "text")
+                    {
+                        messageText = val;
+                    }
+                }
+                return !string.IsNullOrEmpty(digits);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string JsStringLiteral(string s)
+        {
+            if (s == null) return "\"\"";
+            StringBuilder sb = new StringBuilder(s.Length + 8);
+            sb.Append('"');
+            foreach (char c in s)
+            {
+                switch (c)
+                {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '"': sb.Append("\\\""); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    case '<': sb.Append("\\u003C"); break;
+                    case '>': sb.Append("\\u003E"); break;
+                    default: sb.Append(c); break;
+                }
+            }
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        private void OpenPhoneInPlace(CoreWebView2 core, string phoneDigits, string messageText, string fallbackUrl)
+        {
+            string script = @"
+                (function() {
+                    var phone = " + JsStringLiteral("+" + phoneDigits) + @";
+                    var msgText = " + JsStringLiteral(messageText ?? "") + @";
+                    var fallbackUrl = " + JsStringLiteral(fallbackUrl) + @";
+
+                    function triggerFallback() {
+                        try {
+                            if (window.chrome && window.chrome.webview) {
+                                window.chrome.webview.postMessage(JSON.stringify({ type: 'unsaved_chat_fallback', url: fallbackUrl }));
+                                return;
+                            }
+                        } catch(e) {}
+                        window.location.href = fallbackUrl;
+                    }
+
+                    // Must be logged in with #pane-side loaded; otherwise use full navigation
+                    if (!document.querySelector('#pane-side')) {
+                        triggerFallback();
+                        return;
+                    }
+
+                    function isOnTop(el) {
+                        if (!el) return false;
+                        var r = el.getBoundingClientRect();
+                        if (r.width <= 0 || r.height <= 0) return false;
+                        var cx = r.left + Math.min(r.width / 2, 80);
+                        var cy = r.top + r.height / 2;
+                        var topEl = document.elementFromPoint(cx, cy);
+                        return topEl && (el === topEl || el.contains(topEl) || topEl.contains(el));
+                    }
+
+                    function simulateClick(target) {
+                        if (!target) return;
+                        var r = target.getBoundingClientRect();
+                        var cx = r.left + Math.min(r.width / 2, 60);
+                        var cy = r.top + r.height / 2;
+                        var opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0, buttons: 1 };
+                        try { target.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch(e) {}
+                        try { target.dispatchEvent(new MouseEvent('mousedown', opts)); } catch(e) {}
+                        try { target.dispatchEvent(new PointerEvent('pointerup', opts)); } catch(e) {}
+                        try { target.dispatchEvent(new MouseEvent('mouseup', opts)); } catch(e) {}
+                        try { target.dispatchEvent(new MouseEvent('click', opts)); } catch(e) {}
+                        try { target.click(); } catch(e) {}
+                    }
+
+                    function findNewChatButton() {
+                        var selectors = [
+                            '[data-icon*=""new-chat""]',
+                            '[data-icon*=""compose""]',
+                            '[data-icon*=""chat-plus""]',
+                            '[data-testid=""new-chat""]',
+                            'button[aria-label*=""New chat"" i]',
+                            'div[role=""button""][aria-label*=""New chat"" i]',
+                            '[title*=""New chat"" i]'
+                        ];
+                        for (var i = 0; i < selectors.length; i++) {
+                            var nodes = document.querySelectorAll(selectors[i]);
+                            for (var j = 0; j < nodes.length; j++) {
+                                var btn = nodes[j].closest('button, [role=""button""]') || nodes[j];
+                                var r = btn.getBoundingClientRect();
+                                if (r.width > 0 && r.height > 0 && r.left < 520 && r.top < 160 && isOnTop(btn)) {
+                                    return btn;
+                                }
+                            }
+                        }
+                        return null;
+                    }
+
+                    function hasDrawerBackArrow() {
+                        var backs = document.querySelectorAll('[data-icon*=""back""], button[aria-label*=""Back"" i], div[role=""button""][aria-label*=""Back"" i]');
+                        for (var i = 0; i < backs.length; i++) {
+                            var r = backs[i].getBoundingClientRect();
+                            if (r.width > 0 && r.height > 0 && r.left < 160 && r.top < 110 && isOnTop(backs[i])) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+
+                    function findNewInput(prevInputs) {
+                        var active = document.activeElement;
+                        if (active && !active.closest('#main') && (!prevInputs || prevInputs.indexOf(active) === -1)) {
+                            if (active.isContentEditable || active.tagName === 'INPUT') {
+                                var ar = active.getBoundingClientRect();
+                                if (ar.width > 80 && ar.left < 520 && ar.top >= 30 && ar.top < 280) {
+                                    return active;
+                                }
+                            }
+                        }
+
+                        var edits = document.querySelectorAll('div[contenteditable=""true""], input[type=""text""]');
+                        for (var i = edits.length - 1; i >= 0; i--) {
+                            var el = edits[i];
+                            if (prevInputs && prevInputs.indexOf(el) !== -1) continue;
+                            if (el.closest('#main') || el.closest('#pane-side')) continue;
+                            var r = el.getBoundingClientRect();
+                            if (r.width > 80 && r.height > 12 && r.left < 520 && r.top >= 30 && r.top < 280 && isOnTop(el)) {
+                                return el;
+                            }
+                        }
+                        return null;
+                    }
+
+                    function insertIntoEditable(el, text) {
+                        el.focus();
+                        try {
+                            if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+                                var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                                setter.call(el, text);
+                                el.dispatchEvent(new Event('input', { bubbles: true }));
+                            } else {
+                                var existing = (el.textContent || '').trim();
+                                if (existing.length > 0) {
+                                    var range = document.createRange();
+                                    range.selectNodeContents(el);
+                                    var sel = window.getSelection();
+                                    sel.removeAllRanges();
+                                    sel.addRange(range);
+                                    document.execCommand('delete', false, null);
+                                }
+                                document.execCommand('insertText', false, text);
+                            }
+                        } catch(e) {}
+                    }
+
+                    function populateMessageBox() {
+                        if (!msgText) return;
+                        var msgAttempts = 0;
+                        var msgTimer = setInterval(function() {
+                            msgAttempts++;
+                            var box = document.querySelector('#main footer div[contenteditable=""true""][role=""textbox""], #main footer div[contenteditable=""true""]');
+                            if (box && isOnTop(box)) {
+                                clearInterval(msgTimer);
+                                insertIntoEditable(box, msgText);
+                            } else if (msgAttempts >= 25) {
+                                clearInterval(msgTimer);
+                            }
+                        }, 150);
+                    }
+
+                    function isIgnoredText(txt) {
+                        var low = (txt || '').trim().toLowerCase();
+                        if (!low) return true;
+                        return low.indexOf('looking for') !== -1 ||
+                               low.indexOf('searching') !== -1 ||
+                               low.indexOf('new group') !== -1 ||
+                               low.indexOf('new contact') !== -1 ||
+                               low.indexOf('new community') !== -1 ||
+                               low.indexOf('new broadcast') !== -1 ||
+                               low === 'contacts on whatsapp' ||
+                               low === 'not in your contacts' ||
+                               low === 'frequently contacted' ||
+                               low === 'chats';
+                    }
+
+                    function findResultCandidate(inputRect) {
+                        var cleanDigits = phone.replace(/[^\d]/g, '');
+                        var tail = cleanDigits.length > 6 ? cleanDigits.slice(-6) : cleanDigits;
+
+                        // Priority 1: Exact digit match anywhere in a visible drawer row below search box
+                        if (tail.length >= 4) {
+                            var spans = document.querySelectorAll('div, span');
+                            for (var s = 0; s < spans.length; s++) {
+                                var sp = spans[s];
+                                if (sp.closest('#main') || sp.closest('#pane-side')) continue;
+                                var sr = sp.getBoundingClientRect();
+                                if (sr.width < 60 || sr.height < 12 || sr.height > 115 || sr.left >= 520 || sr.top <= inputRect.bottom + 8) continue;
+                                var stxt = (sp.innerText || '').trim();
+                                if (!stxt || stxt.length > 160 || isIgnoredText(stxt)) continue;
+                                var lowS = stxt.toLowerCase();
+                                if (lowS.indexOf('not on whatsapp') !== -1 || lowS.indexOf('isn\'t on whatsapp') !== -1) continue;
+                                var sDigits = stxt.replace(/[^\d]/g, '');
+                                if (sDigits.indexOf(tail) !== -1 && isOnTop(sp)) {
+                                    var row = sp.closest('[role=""listitem""], [role=""row""], [role=""button""], [data-testid=""cell-frame-container""]');
+                                    if (!row || row.closest('#main') || row.getBoundingClientRect().height > 130) {
+                                        row = sp;
+                                    }
+                                    return { row: row, inner: sp };
+                                }
+                            }
+                        }
+
+                        // Priority 2: Generic contact row match (e.g., saved contact name without digits shown)
+                        var items = document.querySelectorAll('[role=""listitem""], [role=""row""], [role=""option""], [data-testid=""cell-frame-container""], div[role=""button""], div[tabindex=""0""], div[tabindex=""-1""]');
+                        for (var i = 0; i < items.length; i++) {
+                            var it = items[i];
+                            if (it.closest('#main') || it.closest('#pane-side')) continue;
+                            var r = it.getBoundingClientRect();
+                            if (r.width >= 150 && r.height >= 45 && r.height <= 120 && r.left < 520 && r.top > inputRect.bottom + 8) {
+                                if (!isOnTop(it) || it.querySelector('[role=""progressbar""]')) continue;
+                                var txt = (it.innerText || '').trim();
+                                if (isIgnoredText(txt)) continue;
+                                var btn = it.querySelector('[role=""button""]') || it;
+                                return { row: it, inner: btn };
+                            }
+                        }
+                        return null;
+                    }
+
+                    function searchAndOpen(inputEl) {
+                        var inputRect = inputEl.getBoundingClientRect();
+                        insertIntoEditable(inputEl, phone);
+
+                        var attempts = 0;
+                        setTimeout(function() {
+                            var poll = setInterval(function() {
+                                attempts++;
+
+                                // Stop cleanly if WhatsApp says number is not on WhatsApp
+                                var leftNodes = document.querySelectorAll('span, div');
+                                for (var k = 0; k < leftNodes.length; k++) {
+                                    var lr = leftNodes[k].getBoundingClientRect();
+                                    if (lr.left < 520 && lr.top > inputRect.bottom && lr.height > 0 && lr.height < 120) {
+                                        var t = (leftNodes[k].innerText || '').toLowerCase();
+                                        if (t.indexOf('no results found') !== -1 || t.indexOf('isn\'t on whatsapp') !== -1 || t.indexOf('not on whatsapp') !== -1) {
+                                            clearInterval(poll);
+                                            return;
+                                        }
+                                    }
+                                }
+
+                                var match = findResultCandidate(inputRect);
+                                if (match) {
+                                    clearInterval(poll);
+                                    simulateClick(match.row);
+                                    if (match.inner && match.inner !== match.row) {
+                                        simulateClick(match.inner);
+                                    }
+
+                                    // Verify drawer actually closed; if not, try Enter + fallback
+                                    setTimeout(function() {
+                                        if (document.body.contains(inputEl) && isOnTop(inputEl)) {
+                                            try {
+                                                inputEl.focus();
+                                                inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+                                                inputEl.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+                                            } catch(e) {}
+                                            setTimeout(function() {
+                                                if (document.body.contains(inputEl) && isOnTop(inputEl)) {
+                                                    triggerFallback();
+                                                } else {
+                                                    populateMessageBox();
+                                                }
+                                            }, 450);
+                                        } else {
+                                            populateMessageBox();
+                                        }
+                                    }, 350);
+                                    return;
+                                }
+
+                                if (attempts >= 22) {
+                                    clearInterval(poll);
+                                    triggerFallback();
+                                }
+                            }, 180);
+                        }, 450);
+                    }
+
+                    var newChatBtn = findNewChatButton();
+                    if (newChatBtn) {
+                        var prevInputs = Array.prototype.slice.call(document.querySelectorAll('div[contenteditable=""true""], input[type=""text""]'));
+                        simulateClick(newChatBtn);
+                        var drawerTries = 0;
+                        var drawerPoll = setInterval(function() {
+                            drawerTries++;
+                            var box = findNewInput(prevInputs);
+                            if (box) {
+                                clearInterval(drawerPoll);
+                                searchAndOpen(box);
+                            } else if (drawerTries >= 20) {
+                                clearInterval(drawerPoll);
+                                triggerFallback();
+                            }
+                        }, 80);
+                    } else if (hasDrawerBackArrow()) {
+                        var existingDrawerBox = findNewInput(null);
+                        if (existingDrawerBox) {
+                            searchAndOpen(existingDrawerBox);
+                        } else {
+                            triggerFallback();
+                        }
+                    } else {
+                        triggerFallback();
+                    }
+                })();
+            ";
+            core.ExecuteScriptAsync(script);
+        }
+
+        public void ConsumePendingProtocolUri()
+        {
+            try
+            {
+                string path = Program.PendingUriFilePath;
+                if (File.Exists(path))
+                {
+                    string raw = File.ReadAllText(path).Trim();
+                    try { File.Delete(path); } catch {}
+                    if (!string.IsNullOrEmpty(raw))
+                    {
+                        string translated = TranslateWhatsAppUri(raw);
+                        NavigateActiveToUrl(translated);
+                    }
+                }
+            }
+            catch {}
+        }
+
+        private bool IsProtocolHandlerRegistered()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\whatsapp\shell\open\command", false))
+                {
+                    if (key != null)
+                    {
+                        string val = key.GetValue("") as string;
+                        return !string.IsNullOrEmpty(val) &&
+                               val.IndexOf("WhatsLite.exe", StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
+                }
+            }
+            catch {}
+            return false;
+        }
+
+        private void ToggleProtocolHandler(bool enable)
+        {
+            try
+            {
+                if (enable)
+                {
+                    string exePath = Application.ExecutablePath;
+                    string icoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app.ico");
+                    using (RegistryKey root = Registry.CurrentUser.CreateSubKey(@"Software\Classes\whatsapp"))
+                    {
+                        if (root != null)
+                        {
+                            root.SetValue("", "URL:WhatsApp Protocol");
+                            root.SetValue("URL Protocol", "");
+                        }
+                    }
+                    using (RegistryKey defIcon = Registry.CurrentUser.CreateSubKey(@"Software\Classes\whatsapp\DefaultIcon"))
+                    {
+                        if (defIcon != null) defIcon.SetValue("", "\"" + icoPath + "\",0");
+                    }
+                    using (RegistryKey cmd = Registry.CurrentUser.CreateSubKey(@"Software\Classes\whatsapp\shell\open\command"))
+                    {
+                        if (cmd != null) cmd.SetValue("", "\"" + exePath + "\" \"%1\"");
+                    }
+                }
+                else
+                {
+                    Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\whatsapp", false);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Could not update whatsapp:// protocol registration:\n" + ex.Message, "WhatsLite", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            if (_trayMenuProtocolHandler != null)
+            {
+                _trayMenuProtocolHandler.Checked = IsProtocolHandlerRegistered();
+            }
+        }
+
+        // ============================================================
+        // GitHub Releases Auto-Updater
+        // ============================================================
+        private void CheckForUpdatesAsync(bool isManual)
+        {
+            if (_isCheckingUpdates) return;
+            _isCheckingUpdates = true;
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                try
+                {
+                    if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
+                    {
+                        if (isManual)
+                        {
+                            this.BeginInvoke(new Action(delegate {
+                                StyledStatusDialog.ShowInfo(
+                                    this,
+                                    "WhatsLite Updates",
+                                    "No Internet Connection",
+                                    "Please connect to the internet and try checking for updates again.",
+                                    "Offline",
+                                    StyledStatusKind.Warning
+                                );
+                            }));
+                        }
+                        return;
+                    }
+
+                    string err;
+                    UpdateInfo info = UpdateHelper.CheckForUpdate(out err);
+
+                    _settings.LastUpdateCheckTicks = DateTime.UtcNow.Ticks;
+                    _settings.Save();
+
+                    if (info == null || info.Version == null)
+                    {
+                        if (isManual)
+                        {
+                            this.BeginInvoke(new Action(delegate {
+                                string msg = string.IsNullOrEmpty(err)
+                                    ? "Could not retrieve release information from GitHub."
+                                    : err;
+                                StyledStatusDialog.ShowInfo(
+                                    this,
+                                    "WhatsLite Updates",
+                                    "Update Check Failed",
+                                    msg,
+                                    "GitHub Releases",
+                                    StyledStatusKind.Warning
+                                );
+                            }));
+                        }
+                        return;
+                    }
+
+                    Version current = UpdateHelper.GetCurrentVersion();
+                    if (info.Version > current)
+                    {
+                        if (!isManual && !string.IsNullOrEmpty(_settings.SkippedUpdateVersion) &&
+                            _settings.SkippedUpdateVersion.Equals(info.TagName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return;
+                        }
+
+                        this.BeginInvoke(new Action(delegate {
+                            ShowFromTray();
+                            using (UpdatePromptDialog dlg = new UpdatePromptDialog(info, delegate { ExitApplication(); }))
+                            {
+                                dlg.ShowDialog(this);
+                                if (dlg.SkipRequested)
+                                {
+                                    _settings.SkippedUpdateVersion = info.TagName;
+                                    _settings.Save();
+                                }
+                            }
+                        }));
+                    }
+                    else if (isManual)
+                    {
+                        this.BeginInvoke(new Action(delegate {
+                            StyledStatusDialog.ShowInfo(
+                                this,
+                                "WhatsLite Updates",
+                                "You're Up to Date!",
+                                "You are already running the latest version available on GitHub Releases (dasdip/WhatsLite).",
+                                string.Format("WhatsLite {0}  •  Latest", UpdateHelper.GetCurrentVersionDisplay()),
+                                StyledStatusKind.Success
+                            );
+                        }));
+                    }
+                }
+                catch {}
+                finally
+                {
+                    _isCheckingUpdates = false;
+                }
+            });
+        }
+
+        private void ExitApplication()
+        {
+            _isQuitting = true;
+            if (_notifyIcon != null)
+            {
+                _notifyIcon.Visible = false;
+                _notifyIcon.Dispose();
+            }
+            this.Close();
+            Application.Exit();
         }
     }
 }

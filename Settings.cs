@@ -16,6 +16,9 @@ namespace WhatsLite
         public bool StartWithWindows = false;
         public bool LowMemoryMode = true;
         public bool MuteNotificationSound = false;
+        public bool PrivacyBlur = false;
+        public long LastUpdateCheckTicks = 0;
+        public string SkippedUpdateVersion = "";
 
         private static string SettingsFilePath
         {
@@ -67,6 +70,9 @@ namespace WhatsLite
                     s.StartWithWindows = GetBool(json, "startWithWindows", s.StartWithWindows);
                     s.LowMemoryMode = GetBool(json, "lowMemoryMode", s.LowMemoryMode);
                     s.MuteNotificationSound = GetBool(json, "muteNotificationSound", s.MuteNotificationSound);
+                    s.PrivacyBlur = GetBool(json, "privacyBlur", s.PrivacyBlur);
+                    s.LastUpdateCheckTicks = GetLong(json, "lastUpdateCheckTicks", s.LastUpdateCheckTicks);
+                    s.SkippedUpdateVersion = GetString(json, "skippedUpdateVersion", s.SkippedUpdateVersion);
                 }
             }
             catch {}
@@ -77,13 +83,17 @@ namespace WhatsLite
         {
             try
             {
+                string safeSkipped = (SkippedUpdateVersion ?? "").Replace("\\", "").Replace("\"", "");
                 string json = string.Format(
-                    "{{\n  \"x\": {0},\n  \"y\": {1},\n  \"width\": {2},\n  \"height\": {3},\n  \"isMaximized\": {4},\n  \"startWithWindows\": {5},\n  \"lowMemoryMode\": {6},\n  \"muteNotificationSound\": {7}\n}}",
+                    "{{\n  \"x\": {0},\n  \"y\": {1},\n  \"width\": {2},\n  \"height\": {3},\n  \"isMaximized\": {4},\n  \"startWithWindows\": {5},\n  \"lowMemoryMode\": {6},\n  \"muteNotificationSound\": {7},\n  \"privacyBlur\": {8},\n  \"lastUpdateCheckTicks\": {9},\n  \"skippedUpdateVersion\": \"{10}\"\n}}",
                     X, Y, Width, Height,
                     IsMaximized ? "true" : "false",
                     StartWithWindows ? "true" : "false",
                     LowMemoryMode ? "true" : "false",
-                    MuteNotificationSound ? "true" : "false"
+                    MuteNotificationSound ? "true" : "false",
+                    PrivacyBlur ? "true" : "false",
+                    LastUpdateCheckTicks,
+                    safeSkipped
                 );
                 File.WriteAllText(SettingsFilePath, json);
             }
@@ -97,6 +107,27 @@ namespace WhatsLite
             {
                 int val;
                 if (int.TryParse(m.Groups[1].Value, out val)) return val;
+            }
+            return defaultVal;
+        }
+
+        private static long GetLong(string json, string key, long defaultVal)
+        {
+            Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*(-?\\d+)", RegexOptions.IgnoreCase);
+            if (m.Success)
+            {
+                long val;
+                if (long.TryParse(m.Groups[1].Value, out val)) return val;
+            }
+            return defaultVal;
+        }
+
+        private static string GetString(string json, string key, string defaultVal)
+        {
+            Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"([^\"]*)\"", RegexOptions.IgnoreCase);
+            if (m.Success)
+            {
+                return m.Groups[1].Value;
             }
             return defaultVal;
         }

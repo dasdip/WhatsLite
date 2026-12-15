@@ -1,11 +1,11 @@
-# WhatsLite v1.3 — Lightweight Native Desktop Client for WhatsApp Web
-> **Created & Developed by [Mr. Dipendu Das](https://github.com/)**
+# WhatsLite v1.4 — Lightweight Native Desktop Client for WhatsApp Web
+> **Created & Developed by [Mr. Dipendu Das](https://github.com/dasdip)**
 
-[![Release](https://img.shields.io/badge/Release-v1.3-brightgreen.svg)](https://github.com/)
+[![Release](https://img.shields.io/badge/Release-v1.4-brightgreen.svg)](https://github.com/dasdip/WhatsLite/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-blue.svg)](https://microsoft.com)
 [![Engine](https://img.shields.io/badge/Engine-Microsoft%20WebView2-teal.svg)](https://developer.microsoft.com/microsoft-edge/webview2/)
-[![RAM Usage](https://img.shields.io/badge/RAM%20Usage-%3C%2015%20MB-success.svg)](https://github.com/)
-[![Installer Size](https://img.shields.io/badge/Installer%20Size-~385%20KB-orange.svg)](https://github.com/)
+[![RAM Usage](https://img.shields.io/badge/RAM%20Usage-%3C%2015%20MB-success.svg)](https://github.com/dasdip/WhatsLite)
+[![Installer Size](https://img.shields.io/badge/Installer%20Size-~402%20KB-orange.svg)](https://github.com/dasdip/WhatsLite/releases)
 [![License](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE)
 
 **WhatsLite** is an ultra-fast, lightweight native Windows desktop client for WhatsApp Web built using Microsoft's evergreen **WebView2** runtime. 
@@ -16,7 +16,7 @@ Unlike traditional Electron-based wrappers that bundle a full 200+ MB Chromium b
 
 ## ⚡ Electron vs. WhatsLite Comparison
 
-| Feature | Standard Electron Apps | WhatsLite v1.3 |
+| Feature | Standard Electron Apps | WhatsLite v1.4 |
 |---|:---:|:---:|
 | **Installer Size** | 150 MB – 250 MB | **~385 KB** |
 | **Installed Disk Footprint** | 350 MB – 500 MB | **< 2 MB** |
@@ -93,20 +93,39 @@ Unlike traditional Electron-based wrappers that bundle a full 200+ MB Chromium b
 * Displays Creator & Developer attribution: **Mr. Dipendu Das**.
 * Features detailed technical specifications and a convenient **`[ ← Back ]`** button to return cleanly to chats.
 
+### 🔒 8. Privacy Blur Mode (`Ctrl+Shift+B`)
+* **One-Click Header & Tray Toggle**: Toggle `👁 Blur Off` / `🔒 Blur On` right in the top bar (or press `Ctrl+Shift+B`) to blur chat names, profile photos, and messages on screen.
+* **Hover to Reveal**: Simply move your mouse over any chat row, contact header, or message bubble to temporarily unblur and read it cleanly.
+
+### 💬 9. Message Unsaved Numbers & `whatsapp://` Links (`Ctrl+N`)
+* **Direct Click-to-Chat**: Click **`💬 New Chat`** (or press `Ctrl+N`) to enter any phone number with country code and open a WhatsApp chat without saving it to your contacts.
+* **`whatsapp://` Protocol Support**: Links clicked in Chrome/Edge (`whatsapp://send?...`, `wa.me/...`) route seamlessly into your running WhatsLite window.
+
+### 🔄 10. Automatic GitHub Releases Updates
+* Checks `https://github.com/dasdip/WhatsLite/releases` silently on startup (or manually via **Check for Updates...**).
+* Automatically downloads and applies updates in-place for both installed (`WhatsLiteSetup.exe`) and portable (`WhatsLite.exe`) setups while preserving all your WhatsApp sessions.
+
 ---
 
 ## 📦 Downloads & Installation
 
 | Package | Size | Description |
 |---|---|---|
-| **[WhatsLiteSetup.exe](WhatsLiteSetup.exe)** | **~385 KB** | **Recommended.** Standalone wizard installer. Creates Desktop & Start Menu shortcuts, and registers in Windows Settings > Apps with a clean uninstaller. |
-| **[WhatsLite.exe](WhatsLite.exe)** | **~124 KB** | **Portable Executable.** Direct standalone executable with zero installation needed. |
-| **[WhatsLite-v1.3.0.zip](WhatsLite-v1.3.0.zip)** | **~648 KB** | **Full Release Archive.** Includes executables, runtimes, uninstaller, and icon. |
-| **[WhatsLite-v1.3.0-Source.zip](WhatsLite-v1.3.0-Source.zip)** | **~293 KB** | **Source Code Archive.** Complete project source code (.cs), assets, manifests, and build scripts. |
+| **[WhatsLiteSetup.exe](WhatsLiteSetup.exe)** | **~402 KB** | **Recommended.** Standalone wizard installer. Creates Desktop & Start Menu shortcuts, registers `whatsapp://` links, and registers in Windows Settings > Apps with a clean uninstaller. |
+| **[WhatsLite.exe](WhatsLite.exe)** | **~182 KB** | **Portable Executable.** Direct standalone executable with zero installation needed. |
+| **[WhatsLite-v1.4.0.zip](WhatsLite-v1.4.0.zip)** | **~674 KB** | **Full Release Archive.** Includes executables, runtimes, uninstaller, and icon. |
+| **[WhatsLite-v1.4.0-Source.zip](WhatsLite-v1.4.0-Source.zip)** | **~306 KB** | **Source Code Archive.** Complete project source code (.cs), assets, manifests, and build scripts. |
 
 ---
 
 ## 🚀 Release History & Changelog
+
+### 🌟 v1.4 — Privacy Blur, Unsaved Number Messaging & Auto-Updater
+* Added **Privacy Blur Mode** (`🔒 Blur On` / `👁 Blur Off` header button, tray option, and `Ctrl+Shift+B` shortcut) with hover-to-reveal CSS.
+* Added **💬 Message Unsaved Number** dialog (`Ctrl+N`) to open chats without saving contacts.
+* Added **`whatsapp://` Protocol Handler** registration and single-instance link routing from external browsers.
+* Added **GitHub Releases Auto-Updater** (`dasdip/WhatsLite`) supporting one-click in-place updates for both installed and portable setups.
+* Fixed JSON backslash-escaping issue in multi-account storage (`AccountManager`).
 
 ### 🌟 v1.3 — Dynamic Windows Theme Synchronization & Dual Sound Controls
 * Added dynamic Windows Light/Dark theme synchronization for title bar & in-app header.
@@ -145,7 +164,7 @@ WhatsLite compiles directly with the native C# compiler included with Windows (`
 
 1. **Clone the repository**:
    ```cmd
-   git clone https://github.com/YourUsername/WhatsLite.git
+   git clone https://github.com/dasdip/WhatsLite.git
    cd WhatsLite
    ```
 

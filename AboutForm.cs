@@ -1,14 +1,23 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Net.NetworkInformation;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace WhatsLite
 {
     public class AboutForm : Form
     {
-        public AboutForm(Bitmap appIconBmp)
+        private Button _btnCheckUpdates;
+        private WindowSettings _settings;
+        private Action _onExitForUpdate;
+
+        public AboutForm(Bitmap appIconBmp, WindowSettings settings = null, Action onExitForUpdate = null)
         {
+            _settings = settings;
+            _onExitForUpdate = onExitForUpdate;
+
             this.Text = "About WhatsLite";
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.StartPosition = FormStartPosition.CenterParent;
@@ -36,7 +45,7 @@ namespace WhatsLite
             lblTitle.AutoSize = true;
 
             Label lblVersion = new Label();
-            lblVersion.Text = "Version 1.3 — Native Desktop Client";
+            lblVersion.Text = "Version 1.4 — Native Desktop Client";
             lblVersion.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             lblVersion.ForeColor = Color.FromArgb(0, 168, 132); // #00a884 WhatsApp green
             lblVersion.Location = new Point(94, 54);
@@ -92,7 +101,7 @@ namespace WhatsLite
             lblDescHeader.AutoSize = true;
 
             Label lblDescText = new Label();
-            lblDescText.Text = "WhatsLite is an ultra-fast, native Windows desktop client for WhatsApp Web built using Microsoft's evergreen WebView2 engine.\n\n• True multi-account isolation with independent logins\n• Active-only notifications & quiet background accounts\n• Dedicated offline screen with auto-reconnection\n• Sub-second startup & zero bundled Electron bloat";
+            lblDescText.Text = "WhatsLite is an ultra-fast, native Windows desktop client for WhatsApp Web built using Microsoft's evergreen WebView2 engine.\n\n• True multi-account isolation & privacy blur mode\n• Direct unsaved number messaging & whatsapp:// links\n• Automatic GitHub Releases updates & offline screen\n• Sub-second startup & zero bundled Electron bloat";
             lblDescText.Font = new Font("Segoe UI", 9.25f);
             lblDescText.ForeColor = Color.FromArgb(209, 215, 219);
             lblDescText.Location = new Point(16, 36);
@@ -101,7 +110,20 @@ namespace WhatsLite
             pnlDesc.Controls.Add(lblDescHeader);
             pnlDesc.Controls.Add(lblDescText);
 
-            // 4. Back Button
+            // 4. Check for Updates Button & Back Button
+            _btnCheckUpdates = new Button();
+            _btnCheckUpdates.Text = "🔄  Check for Updates";
+            _btnCheckUpdates.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            _btnCheckUpdates.BackColor = Color.FromArgb(32, 44, 51);
+            _btnCheckUpdates.ForeColor = Color.FromArgb(233, 237, 239);
+            _btnCheckUpdates.FlatStyle = FlatStyle.Flat;
+            _btnCheckUpdates.FlatAppearance.BorderSize = 1;
+            _btnCheckUpdates.FlatAppearance.BorderColor = Color.FromArgb(42, 57, 66);
+            _btnCheckUpdates.Location = new Point(24, 426);
+            _btnCheckUpdates.Size = new Size(196, 42);
+            _btnCheckUpdates.Cursor = Cursors.Hand;
+            _btnCheckUpdates.Click += delegate { RunUpdateCheck(); };
+
             Button btnBack = new Button();
             btnBack.Text = "←  Back";
             btnBack.Font = new Font("Segoe UI", 10.0f, FontStyle.Bold);
@@ -123,7 +145,105 @@ namespace WhatsLite
             this.Controls.Add(lblVersion);
             this.Controls.Add(pnlCreator);
             this.Controls.Add(pnlDesc);
+            this.Controls.Add(_btnCheckUpdates);
             this.Controls.Add(btnBack);
+        }
+
+        private void RunUpdateCheck()
+        {
+            _btnCheckUpdates.Enabled = false;
+            _btnCheckUpdates.Text = "⏳  Checking...";
+
+            ThreadPool.QueueUserWorkItem(delegate {
+                try
+                {
+                    if (!NetworkInterface.GetIsNetworkAvailable())
+                    {
+                        this.BeginInvoke(new Action(delegate {
+                            StyledStatusDialog.ShowInfo(
+                                this,
+                                "WhatsLite Updates",
+                                "No Internet Connection",
+                                "Please connect to the internet and try checking for updates again.",
+                                "Offline",
+                                StyledStatusKind.Warning
+                            );
+                        }));
+                        return;
+                    }
+
+                    string err;
+                    UpdateInfo info = UpdateHelper.CheckForUpdate(out err);
+
+                    if (_settings != null)
+                    {
+                        _settings.LastUpdateCheckTicks = DateTime.UtcNow.Ticks;
+                        _settings.Save();
+                    }
+
+                    if (info == null || info.Version == null)
+                    {
+                        this.BeginInvoke(new Action(delegate {
+                            string detail = string.IsNullOrEmpty(err)
+                                ? "Could not retrieve release details from GitHub Releases (dasdip/WhatsLite)."
+                                : err;
+                            StyledStatusDialog.ShowInfo(
+                                this,
+                                "WhatsLite Updates",
+                                "Update Check Failed",
+                                detail,
+                                "GitHub Releases",
+                                StyledStatusKind.Warning
+                            );
+                        }));
+                        return;
+                    }
+
+                    Version current = UpdateHelper.GetCurrentVersion();
+                    if (info.Version > current)
+                    {
+                        this.BeginInvoke(new Action(delegate {
+                            using (UpdatePromptDialog dlg = new UpdatePromptDialog(info, _onExitForUpdate))
+                            {
+                                dlg.ShowDialog(this);
+                                if (dlg.SkipRequested && _settings != null)
+                                {
+                                    _settings.SkippedUpdateVersion = info.TagName;
+                                    _settings.Save();
+                                }
+                            }
+                        }));
+                    }
+                    else
+                    {
+                        this.BeginInvoke(new Action(delegate {
+                            StyledStatusDialog.ShowInfo(
+                                this,
+                                "WhatsLite Updates",
+                                "You're Up to Date!",
+                                "You are already running the latest version available on GitHub Releases (dasdip/WhatsLite).",
+                                string.Format("WhatsLite {0}  •  Latest", UpdateHelper.GetCurrentVersionDisplay()),
+                                StyledStatusKind.Success
+                            );
+                        }));
+                    }
+                }
+                catch {}
+                finally
+                {
+                    try
+                    {
+                        if (!this.IsDisposed)
+                        {
+                            this.BeginInvoke(new Action(delegate {
+                                _btnCheckUpdates.Enabled = true;
+                                _btnCheckUpdates.Text = "🔄  Check for Updates";
+                            }));
+                        }
+                    }
+                    catch {}
+                }
+            });
         }
 
         protected override void OnHandleCreated(EventArgs e)

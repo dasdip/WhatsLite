@@ -22,20 +22,16 @@ echo Step 1: Create a new repository at: https://github.com/new
 echo         - Repository name: WhatsLite
 echo         - Leave "Add a README file" UNCHECKED
 echo.
-set /p REPO_URL="Enter your GitHub repository URL (e.g. https://github.com/YourUsername/WhatsLite.git): "
+set /p REPO_URL="Enter your GitHub repository URL (default https://github.com/dasdip/WhatsLite.git): "
 
-if "%REPO_URL%"=="" (
-    echo [ERROR] No URL entered. Aborting.
-    pause
-    exit /b 1
-)
+if "%REPO_URL%"=="" set REPO_URL=https://github.com/dasdip/WhatsLite.git
 
 echo.
 echo [*] Staging any updated files...
 git add .
 
 echo [*] Committing changes...
-git commit -m "WhatsLite v1.3 - Lightweight Multi-Account Windows Desktop Client for WhatsApp Web" 2>nul
+git commit -m "WhatsLite v1.4 - Privacy Blur, Unsaved Number & Auto-Update" 2>nul
 
 echo [*] Setting branch to main...
 git branch -M main
@@ -50,7 +46,7 @@ git push -u origin main
 if %ERRORLEVEL% EQU 0 (
     echo.
     echo ========================================================
-    echo   [SUCCESS] WhatsLite v1.3 has been pushed to GitHub!
+    echo   [SUCCESS] WhatsLite v1.4 has been pushed to GitHub!
     echo ========================================================
 ) else (
     echo.

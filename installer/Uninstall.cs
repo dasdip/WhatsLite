@@ -6,11 +6,11 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WhatsLite Uninstaller")]
-[assembly: AssemblyDescription("WhatsLite 1.3 Uninstaller")]
+[assembly: AssemblyDescription("WhatsLite 1.4 Uninstaller")]
 [assembly: AssemblyProduct("WhatsLite")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyInformationalVersion("1.3")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyInformationalVersion("1.4")]
 
 namespace WhatsLite.Installer
 {
@@ -90,10 +90,16 @@ namespace WhatsLite.Installer
                 }
                 catch {}
 
-                // 4. Remove Add/Remove Programs Registry
+                // 4. Remove Add/Remove Programs Registry & whatsapp:// protocol handler
                 try
                 {
                     Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\WhatsLite", false);
+                }
+                catch {}
+
+                try
+                {
+                    Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\whatsapp", false);
                 }
                 catch {}
 
